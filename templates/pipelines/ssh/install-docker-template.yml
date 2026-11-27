@@ -1,0 +1,30 @@
+parameters:
+  - name: pool
+    type: object
+  - name: environments
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+  - name: installDocker
+    displayName: Install 'docker'
+    type: boolean
+    default: true
+
+stages:
+  - ${{ each env in parameters.environments }}:
+      - stage: Install_${{ replace(env,'-','_') }}_Stage
+        displayName: Install '${{ replace(env,'-','_') }}'
+        jobs:
+          - deployment: Install_${{ replace(env,'-','_') }}
+            pool: ${{ parameters.pool }}
+            workspace:
+              clean: all
+            environment: ${{ replace(env,'-','_') }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - template: ../../steps/ssh/install-docker-template.yml
+                      parameters:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        installDocker: ${{ parameters.installDocker }}

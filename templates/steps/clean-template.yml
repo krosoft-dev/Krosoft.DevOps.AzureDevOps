@@ -1,0 +1,13 @@
+steps:
+  - task: DeleteFiles@1
+    displayName: Clean Workspace
+    inputs:
+      SourceFolder: $(Pipeline.Workspace)
+      Contents: |
+        **/s/*
+        **/a
+        **/b
+        **/TestResults
+      RemoveSourceFolder: true
+      RemoveDotFiles: true
+    condition: always()

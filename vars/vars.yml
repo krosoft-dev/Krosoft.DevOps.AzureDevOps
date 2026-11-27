@@ -1,6 +1,7 @@
 variables:
   # pipeline
   poolName: "Azure Pipelines"
+  pruneDockerImages: false
 
   # build docker
   basePath: "$(Build.SourcesDirectory)/$(Build.Repository.Name)"
@@ -9,3 +10,4 @@ variables:
 
   # déploiement
   deploy_network: traefik-network
+  artifactName: "output"

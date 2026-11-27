@@ -1,0 +1,21 @@
+parameters:
+  - name: displayName
+    type: string
+  - name: sshEndpoint
+    type: string
+  - name: inlineScript
+    type: string
+
+steps:
+  # - script: |
+  #     echo SSH Endpoint : ${{ parameters.sshEndpoint }}
+  #   displayName: ${{ parameters.displayName }}   ${{ parameters.sshEndpoint }}
+
+  - task: SSH@0
+    displayName: ${{ parameters.displayName }}
+    inputs:
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      runOptions: "inline"
+      inline: ${{ parameters.inlineScript  }}
+      failOnStdErr: false
+      readyTimeout: "20000"

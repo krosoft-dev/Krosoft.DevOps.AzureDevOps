@@ -1,0 +1,89 @@
+parameters:
+  - name: sshEndpoint
+    type: string
+  - name: installDocker
+    displayName: Install 'docker'
+    type: boolean
+    default: true
+
+steps:
+  - template: ssh-template.yml
+    parameters:
+      displayName: Check OS on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        . /etc/os-release
+        echo "OS : $PRETTY_NAME ($ID $VERSION_CODENAME)"
+
+  - ${{ if eq(parameters.installDocker, true) }}:
+      - template: ssh-template.yml
+        parameters:
+          displayName: Remove conflicting packages on '${{ parameters.sshEndpoint }}'
+          sshEndpoint: ${{ parameters.sshEndpoint }}
+          inlineScript: |
+            # Paquets de la distribution incompatibles avec docker-ce (images, volumes et /var/lib/docker sont conservés).
+            for pkg in docker.io docker-doc docker-compose docker-compose-v2 podman-docker containerd runc; do
+              if dpkg -s "$pkg" > /dev/null 2>&1; then
+                echo "Removing $pkg"
+                sudo apt-get remove -y "$pkg"
+              fi
+            done
+
+      - template: ssh-template.yml
+        parameters:
+          displayName: Install 'docker' on '${{ parameters.sshEndpoint }}'
+          sshEndpoint: ${{ parameters.sshEndpoint }}
+          inlineScript: |
+            set -e
+            . /etc/os-release
+            case "$ID" in
+              debian|ubuntu) ;;
+              *) echo "OS '$ID' non supporté (debian ou ubuntu attendu)"; exit 1 ;;
+            esac
+
+            # Add Docker's official GPG key:
+            sudo apt-get update
+            sudo apt-get install -y ca-certificates curl
+            sudo install -m 0755 -d /etc/apt/keyrings
+            sudo curl -fsSL "https://download.docker.com/linux/$ID/gpg" -o /etc/apt/keyrings/docker.asc
+            sudo chmod a+r /etc/apt/keyrings/docker.asc
+
+            # Add the repository to Apt sources:
+            echo \
+              "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/$ID \
+              $VERSION_CODENAME stable" | \
+              sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
+            sudo apt-get update
+            sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+
+  - template: ssh-template.yml
+    parameters:
+      displayName: Check 'docker' on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        echo "############################################################################"
+        docker -v
+        echo "############################################################################"
+
+  - template: ssh-template.yml
+    parameters:
+      displayName: Check 'docker compose' on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        echo "############################################################################"
+        docker compose version
+        echo "############################################################################"
+
+  - template: ssh-template.yml
+    parameters:
+      displayName: Check 'hello-world' on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        sudo docker run --rm hello-world
+
+  - template: ssh-template.yml
+    parameters:
+      displayName: Clean 'hello-world' on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        sudo docker image rm hello-world -f

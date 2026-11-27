@@ -1,0 +1,40 @@
+parameters:
+  - name: dotNetVersion
+    type: string
+  - name: buildConfiguration
+    type: string
+  - name: buildProjects
+    type: string
+  - name: nugetConfigPath
+    type: string
+    default: ""
+
+steps:
+  - task: UseDotNet@2
+    displayName: "Install SDK ${{ parameters.dotNetVersion }}"
+    inputs:
+      packageType: "sdk"
+      version: ${{ parameters.dotNetVersion }}
+
+  - ${{ if ne(parameters.nugetConfigPath, '') }}:
+      - task: NuGetAuthenticate@1
+        displayName: "NuGet Authenticate"
+
+  - task: DotNetCoreCLI@2
+    displayName: "Restore"
+    inputs:
+      command: "restore"
+      projects: ${{ parameters.buildProjects }}
+      noCache: true
+      ${{ if ne(parameters.nugetConfigPath, '') }}:
+        feedsToUse: "config"
+        nugetConfigPath: ${{ parameters.nugetConfigPath }}
+
+  - task: DotNetCoreCLI@2
+    displayName: "Build"
+    inputs:
+      command: "build"
+      projects: ${{ parameters.buildProjects }}
+      arguments: >-
+        --no-restore 
+        --configuration ${{ parameters.buildConfiguration }}

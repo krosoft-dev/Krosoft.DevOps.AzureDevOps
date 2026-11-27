@@ -1,0 +1,33 @@
+parameters:
+  - name: buildConfiguration
+    type: string
+
+  - name: testProjects
+    type: string
+  - name: coverageThreshold
+    type: number
+    default: 5
+
+steps:
+  - task: DotNetCoreCLI@2
+    displayName: "Test"
+    inputs:
+      command: test
+      projects: ${{ parameters.testProjects }}
+      arguments: >-
+        --no-build
+        --configuration ${{ parameters.buildConfiguration }}
+        --collect "XPlat Code Coverage"
+
+  - task: reportgenerator@5
+    displayName: Create Code coverage report
+    inputs:
+      reports: $(Agent.TempDirectory)/**/coverage.cobertura.xml
+      targetdir: $(Build.SourcesDirectory)/CodeCoverage
+      reporttypes: HtmlInline_AzurePipelines;Cobertura
+      assemblyfilters: "-*Tests*;-*Samples*"
+      filefilters: "-**/samples/**;-**/Migrations/**"
+      publishCodeCoverageResults: true
+
+
+ 

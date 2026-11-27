@@ -1,0 +1,48 @@
+parameters:
+  - name: pool
+    type: object
+  - name: dotNetVersion
+    type: string
+  - name: buildProjects
+    type: string
+  - name: testProjects
+    type: string
+  - name: nugetConfigPath
+    type: string
+    default: ""
+  - name: buildConfiguration
+    type: string
+    default: "Release"
+  - name: warningThreshold
+    type: number
+    default: 30
+  - name: coverageThreshold
+    type: number
+    default: 5
+  - name: runUnitTests
+    type: boolean
+    default: true
+  - name: runQualityCheck
+    type: boolean
+    default: true
+  - name: runSonarQubeAnalyze
+    type: boolean
+    default: true
+
+stages:
+  - stage: build
+    displayName: Build
+    jobs:
+      - template: ../../jobs/dotnet/build-template.yml
+        parameters:
+          pool: ${{ parameters.pool }}
+          dotNetVersion: ${{ parameters.dotNetVersion }}
+          buildProjects: ${{ parameters.buildProjects }}
+          testProjects: ${{ parameters.testProjects }}
+          nugetConfigPath: ${{ parameters.nugetConfigPath }}
+          buildConfiguration: ${{ parameters.buildConfiguration }}
+          warningThreshold: ${{ parameters.warningThreshold }}
+          coverageThreshold: ${{ parameters.coverageThreshold }}
+          runUnitTests: ${{ parameters.runUnitTests }}
+          runQualityCheck: ${{ parameters.runQualityCheck }}
+          runSonarQubeAnalyze: ${{ parameters.runSonarQubeAnalyze }}

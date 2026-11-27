@@ -1,0 +1,28 @@
+parameters:
+  - name: pool
+    type: object
+  - name: environments
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+
+stages:
+  - ${{ each env in parameters.environments }}:
+      - stage: Test_SSH_${{ replace(env,'-','_') }}_Stage
+        displayName: Test SSH '${{ replace(env,'-','_') }}'
+        jobs:
+          - deployment: Test_SSH_${{ replace(env,'-','_') }}
+            pool: ${{ parameters.pool }}
+            workspace:
+              clean: all
+            environment: ${{ replace(env,'-','_') }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - template: ../../steps/ssh/ssh-template.yml
+                      parameters:
+                        displayName: Check OS version '${{ parameters.sshEndpointPrefix }}${{ lower(env) }}'
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        inlineScript: |
+                          hostnamectl

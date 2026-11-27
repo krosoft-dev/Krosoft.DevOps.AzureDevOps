@@ -1,0 +1,24 @@
+parameters:
+  - name: sourceFolder
+    type: string
+  - name: version
+    type: string
+
+steps:
+  # Debug
+  # - task: Bash@3
+  #   inputs:
+  #     targetType: "inline"
+  #     script: |
+  #       ls -la ${{ parameters.sourceFolder }}
+
+  - task: replacetokens@6
+    displayName: Replace vars .env
+    inputs:
+      root: "${{ parameters.sourceFolder }}"
+      sources: "**/*.env*"
+      missingVarAction: "keep"
+      ifNoFilesFound: "warn"
+      recursive: true
+      additionalVariables: |
+        - version: '${{ parameters.version }}'
