@@ -1,0 +1,26 @@
+parameters:
+  - name: sshEndpoint
+    type: string
+  - name: retention
+    type: string
+    default: "120h"
+
+steps:
+  - template: ssh-template.yml
+    parameters:
+      displayName: Prune docker on '${{ parameters.sshEndpoint }}'
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        prune() {
+          if output=$(sudo docker "$@" 2>&1); then
+            echo "$output"
+          elif echo "$output" | grep -q "a prune operation is already running"; then
+            echo "##vso[task.logissue type=warning]docker $1 prune déjà en cours sur le serveur, ignoré."
+          else
+            echo "$output"
+            exit 1
+          fi
+        }
+        prune container prune --force --filter="until=${{ parameters.retention }}"
+        prune image prune --force --all --filter="until=${{ parameters.retention }}"
+        prune builder prune --force --filter="until=${{ parameters.retention }}"

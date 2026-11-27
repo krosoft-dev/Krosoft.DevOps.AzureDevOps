@@ -64,10 +64,10 @@ stages:
                       displayName: "Check working directory"
 
                     - script: |
-                        mkdir -p /tmp/docker-build-context
-                        cp -r $(basePath)/${{ parameters.outputDir }}                  /tmp/docker-build-context/dist
-                        cp $(templatesPath)/templates/docker/Dockerfile               /tmp/docker-build-context/Dockerfile
-                        cp $(templatesPath)/templates/docker/nginx.conf.template      /tmp/docker-build-context/nginx.conf.template
+                        mkdir -p $(Agent.TempDirectory)/docker-build-context
+                        cp -r $(basePath)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
+                        cp $(templatesPath)/templates/docker/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
+                        cp $(templatesPath)/templates/docker/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
                       displayName: "Assemble docker build context"
 
                     - script: |
@@ -86,11 +86,13 @@ stages:
                           --build-arg TZ="$TZ" \
                           --build-arg APP_BASE_PATH="$(deploy_path)" \
                           -t ${{ parameters.imageName }}:$(Build.BuildId) \
-                          /tmp/docker-build-context
+                          $(Agent.TempDirectory)/docker-build-context
 
-                        mkdir -p /tmp/deploy
+                        mkdir -p $(Agent.TempDirectory)/deploy
                         docker save ${{ parameters.imageName }}:$(Build.BuildId) \
-                          | gzip > /tmp/deploy/${{ parameters.imageName }}.tar.gz
+                          | gzip > $(Agent.TempDirectory)/deploy/${{ parameters.imageName }}.tar.gz
+
+                        docker image rm ${{ parameters.imageName }}:$(Build.BuildId)
                       displayName: "Docker build & save"
 
                     - script: |
@@ -103,10 +105,10 @@ stages:
                         export DEPLOY_NETWORK="$(deploy_network)"
 
                         envsubst < $(templatesPath)/templates/docker/docker-compose.template.yml \
-                          > /tmp/deploy/docker-compose.${{ lower(env) }}.yml
+                          > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
 
                         echo "--- docker-compose.${{ lower(env) }}.yml ---"
-                        cat /tmp/deploy/docker-compose.${{ lower(env) }}.yml
+                        cat $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
                       displayName: "Generate docker-compose.${{ lower(env) }}.yml"
 
                     - task: SSH@0
@@ -122,7 +124,7 @@ stages:
                       displayName: "Transfer files to server"
                       inputs:
                         sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-                        sourceFolder: /tmp/deploy
+                        sourceFolder: $(Agent.TempDirectory)/deploy
                         contents: |
                           ${{ parameters.imageName }}.tar.gz
                           docker-compose.${{ lower(env) }}.yml
@@ -148,9 +150,13 @@ stages:
                           rm -f $TARGET_DIR/${{ parameters.imageName }}.tar.gz
 
                           echo "→ docker compose up..."
-                          sudo docker compose -p ${{ parameters.imageName }}-${{ lower(env) }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
+                          sudo docker compose --progress quiet -p ${{ parameters.imageName }}-${{ lower(env) }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
 
                           echo "Application déployée avec succès sur ${{ env }} !"
+
+                    - template: ../../steps/ssh/prune-docker-template.yml
+                      parameters:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
 
                     - ${{ if ne(variables.check_url, 'null') }}:
                         - template: ../../steps/check-url-template.yml
