@@ -9,5 +9,4 @@ variables:
   remoteBasePath: "/apps"
 
   # déploiement
-  deploy_network: traefik-network
   artifactName: "output"

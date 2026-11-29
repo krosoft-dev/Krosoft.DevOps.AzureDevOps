@@ -1,12 +1,9 @@
 ARG NGINX_VERSION
 FROM nginx:${NGINX_VERSION}
 
-ARG TZ
-ENV TZ=${TZ}
-
 ARG APP_BASE_PATH=/
 
-RUN apk add --no-cache wget
+RUN apk add --no-cache wget tzdata
 
 COPY dist/ /usr/share/nginx/html
 COPY nginx.conf.template /tmp/nginx.conf.template

@@ -79,11 +79,9 @@ stages:
                         set +a
 
                         echo "→ NGINX_VERSION : $NGINX_VERSION"
-                        echo "→ TZ          : $TZ"
 
                         docker build \
                           --build-arg NGINX_VERSION="$NGINX_VERSION" \
-                          --build-arg TZ="$TZ" \
                           --build-arg APP_BASE_PATH="$(deploy_path)" \
                           -t ${{ parameters.imageName }}:$(Build.BuildId) \
                           $(Agent.TempDirectory)/docker-build-context
@@ -99,10 +97,12 @@ stages:
                         set -e
                         export IMAGE_NAME="${{ parameters.imageName }}"
                         export BUILD_ID="$(Build.BuildId)"
-                        export ENV_NAME="${{ lower(env) }}"
                         export DEPLOY_HOST="$(deploy_host)"
                         export DEPLOY_PATH="$(deploy_path)"
-                        export DEPLOY_NETWORK="$(deploy_network)"
+                        export PLATFORM_NETWORK="$(PLATFORM_NETWORK)"
+                        export PLATFORM_TIMEZONE="$(PLATFORM_TIMEZONE)"
+                        : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
+                        : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
 
                         envsubst < $(templatesPath)/templates/docker/docker-compose.template.yml \
                           > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
@@ -150,7 +150,7 @@ stages:
                           rm -f $TARGET_DIR/${{ parameters.imageName }}.tar.gz
 
                           echo "→ docker compose up..."
-                          sudo docker compose --progress quiet -p ${{ parameters.imageName }}-${{ lower(env) }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
+                          sudo docker compose --progress quiet -p ${{ parameters.imageName }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
 
                           echo "Application déployée avec succès sur ${{ env }} !"
 
