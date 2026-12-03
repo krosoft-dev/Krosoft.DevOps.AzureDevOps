@@ -51,23 +51,23 @@ stages:
                     - template: ../../steps/node/build-template.yml
                       parameters:
                         nodeVersion: ${{ parameters.nodeVersion }}
-                        workingDirectory: $(basePath)
+                        workingDirectory: $(BASE_PATH)
                         buildMode: ${{ lower(env) }}
-                        viteBase: $(deploy_path)
+                        viteBase: $(DEPLOY_PATH)
                         buildScript: ${{ parameters.buildScript }}
                         passViteArgs: ${{ parameters.passViteArgs }}
 
                     - script: ls -la $(Build.SourcesDirectory)
                       displayName: "Check sources directory"
 
-                    - script: ls -la $(basePath)/${{ parameters.outputDir }}
+                    - script: ls -la $(BASE_PATH)/${{ parameters.outputDir }}
                       displayName: "Check working directory"
 
                     - script: |
                         mkdir -p $(Agent.TempDirectory)/docker-build-context
-                        cp -r $(basePath)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
-                        cp $(templatesPath)/templates/docker/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
-                        cp $(templatesPath)/templates/docker/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
+                        cp -r $(BASE_PATH)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
+                        cp $(TEMPLATES_PATH)/templates/docker/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
+                        cp $(TEMPLATES_PATH)/templates/docker/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
                       displayName: "Assemble docker build context"
 
                     - script: |
@@ -75,14 +75,14 @@ stages:
 
                         # Chargement des variables depuis le .env du repo templates
                         set -a
-                        source $(templatesPath)/templates/docker/.env
+                        source $(TEMPLATES_PATH)/templates/docker/.env
                         set +a
 
                         echo "→ NGINX_VERSION : $NGINX_VERSION"
 
                         docker build \
                           --build-arg NGINX_VERSION="$NGINX_VERSION" \
-                          --build-arg APP_BASE_PATH="$(deploy_path)" \
+                          --build-arg APP_BASE_PATH="$(DEPLOY_PATH)" \
                           -t ${{ parameters.imageName }}:$(Build.BuildId) \
                           $(Agent.TempDirectory)/docker-build-context
 
@@ -97,14 +97,14 @@ stages:
                         set -e
                         export IMAGE_NAME="${{ parameters.imageName }}"
                         export BUILD_ID="$(Build.BuildId)"
-                        export DEPLOY_HOST="$(deploy_host)"
-                        export DEPLOY_PATH="$(deploy_path)"
+                        export DEPLOY_HOST="$(DEPLOY_HOST)"
+                        export DEPLOY_PATH="$(DEPLOY_PATH)"
                         export PLATFORM_NETWORK="$(PLATFORM_NETWORK)"
                         export PLATFORM_TIMEZONE="$(PLATFORM_TIMEZONE)"
                         : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
                         : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
 
-                        envsubst < $(templatesPath)/templates/docker/docker-compose.template.yml \
+                        envsubst < $(TEMPLATES_PATH)/templates/docker/docker-compose.template.yml \
                           > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
 
                         echo "--- docker-compose.${{ lower(env) }}.yml ---"
@@ -158,7 +158,7 @@ stages:
                       parameters:
                         sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
 
-                    - ${{ if ne(variables.check_url, 'null') }}:
+                    - ${{ if ne(variables.CHECK_URL, 'null') }}:
                         - template: ../../steps/check-url-template.yml
                           parameters:
-                            url: ${{ variables.check_url }}
+                            url: ${{ variables.CHECK_URL }}

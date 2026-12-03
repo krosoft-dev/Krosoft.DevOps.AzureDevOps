@@ -1,12 +1,8 @@
 variables:
   # pipeline
-  poolName: "Azure Pipelines"
-  pruneDockerImages: false
+  POOL_NAME: "Azure Pipelines"
 
   # build docker
-  basePath: "$(Build.SourcesDirectory)/$(Build.Repository.Name)"
-  templatesPath: "$(Build.SourcesDirectory)/templates"
-  remoteBasePath: "/apps"
-
-  # déploiement
-  artifactName: "output"
+  BASE_PATH: "$(Build.SourcesDirectory)/$(Build.Repository.Name)"
+  TEMPLATES_PATH: "$(Build.SourcesDirectory)/templates"
+  REMOTE_BASE_PATH: "/apps"

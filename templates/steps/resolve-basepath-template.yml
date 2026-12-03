@@ -5,5 +5,5 @@ steps:
       else
         REPO_NAME="$(Build.Repository.Name)"
       fi
-      echo "##vso[task.setvariable variable=basePath]$(Build.SourcesDirectory)/$REPO_NAME"
-    displayName: "Resolve basePath"
+      echo "##vso[task.setvariable variable=BASE_PATH]$(Build.SourcesDirectory)/$REPO_NAME"
+    displayName: "Resolve BASE_PATH"
