@@ -66,8 +66,8 @@ stages:
                     - script: |
                         mkdir -p $(Agent.TempDirectory)/docker-build-context
                         cp -r $(BASE_PATH)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
-                        cp $(TEMPLATES_PATH)/templates/docker/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
-                        cp $(TEMPLATES_PATH)/templates/docker/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
+                        cp $(TEMPLATES_PATH)/templates/docker/spa/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
+                        cp $(TEMPLATES_PATH)/templates/docker/spa/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
                       displayName: "Assemble docker build context"
 
                     - script: |
@@ -75,7 +75,7 @@ stages:
 
                         # Chargement des variables depuis le .env du repo templates
                         set -a
-                        source $(TEMPLATES_PATH)/templates/docker/.env
+                        source $(TEMPLATES_PATH)/templates/docker/spa/.env
                         set +a
 
                         echo "→ NGINX_VERSION : $NGINX_VERSION"
@@ -104,7 +104,7 @@ stages:
                         : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
                         : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
 
-                        envsubst < $(TEMPLATES_PATH)/templates/docker/docker-compose.template.yml \
+                        envsubst < $(TEMPLATES_PATH)/templates/docker/spa/docker-compose.template.yml \
                           > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
 
                         echo "--- docker-compose.${{ lower(env) }}.yml ---"
