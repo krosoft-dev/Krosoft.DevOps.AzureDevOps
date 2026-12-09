@@ -88,29 +88,19 @@ stages:
                         : "${DEPLOY_HOST:?DEPLOY_HOST non défini, charger vars-<projet>-<environnement>.yml}"
                         DEPLOY_DIR=$(Agent.TempDirectory)/deploy
                         IMAGE="${{ parameters.imageName }}"
-                        NETWORKS="$PLATFORM_NETWORK ${{ join(' ', parameters.extraNetworks) }}"
 
-                        {
-                          echo "services:"
-                          echo "  $IMAGE:"
-                          echo "    image: $IMAGE:$(Build.BuildId)"
-                          echo "    container_name: $IMAGE"
-                          echo "    restart: unless-stopped"
-                          echo "    env_file: ./$IMAGE.env"
-                          echo "    environment:"
-                          echo "      TZ: $PLATFORM_TIMEZONE"
-                          echo "    mem_limit: ${{ parameters.memLimit }}"
-                          echo "    labels:"
-                          echo "      - \"traefik.enable=true\""
-                          echo "      - \"traefik.docker.network=$PLATFORM_NETWORK\""
-                          echo "      - \"traefik.http.routers.$IMAGE.rule=Host(\`$DEPLOY_HOST\`) && PathPrefix(\`${{ parameters.pathPrefix }}\`)\""
-                          echo "      - \"traefik.http.services.$IMAGE.loadbalancer.server.port=${{ parameters.containerPort }}\""
-                          echo "    networks:"
-                          for n in $NETWORKS; do echo "      - $n"; done
-                          echo ""
-                          echo "networks:"
-                          for n in $NETWORKS; do echo "  $n:"; echo "    external: true"; done
-                        } > $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
+                        export IMAGE_NAME="$IMAGE" BUILD_ID="$(Build.BuildId)" PLATFORM_NETWORK PLATFORM_TIMEZONE DEPLOY_HOST
+                        export MEM_LIMIT="${{ parameters.memLimit }}" PATH_PREFIX="${{ parameters.pathPrefix }}" CONTAINER_PORT="${{ parameters.containerPort }}"
+                        EXTRA_SERVICE_NETWORKS=""
+                        EXTRA_NETWORKS=""
+                        for n in ${{ join(' ', parameters.extraNetworks) }}; do
+                          EXTRA_SERVICE_NETWORKS="$EXTRA_SERVICE_NETWORKS"$'\n'"      - $n"
+                          EXTRA_NETWORKS="$EXTRA_NETWORKS"$'\n'"  $n:"$'\n'"    external: true"
+                        done
+                        export EXTRA_SERVICE_NETWORKS EXTRA_NETWORKS
+
+                        envsubst < $(TEMPLATES_PATH)/templates/docker/api/docker-compose.template.yml \
+                          > $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
 
                         : > $DEPLOY_DIR/$IMAGE.env
                         for name in ${{ join(' ', parameters.envVariables) }}; do
