@@ -68,8 +68,14 @@ stages:
 
                     - script: |
                         set -e
+                        set -a
+                        source $(TEMPLATES_PATH)/templates/docker/api/.env
+                        set +a
+                        echo "→ NODE_VERSION : $NODE_VERSION"
+
                         docker build \
                           -f $(BASE_PATH)/${{ parameters.dockerfile }} \
+                          --build-arg NODE_VERSION="$NODE_VERSION" \
                           --build-arg APP_VERSION="${{ parameters.appVersion }}" \
                           -t ${{ parameters.imageName }}:$(Build.BuildId) \
                           $(BASE_PATH)/${{ parameters.buildContext }}
