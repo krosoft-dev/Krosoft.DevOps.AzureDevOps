@@ -1,0 +1,188 @@
+parameters:
+  - name: pool
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+  - name: envVariablesFilePrefix
+    type: string
+    default: null
+  - name: environments
+    type: object
+  - name: targetFolder
+    type: string
+  - name: imageName
+    type: string
+  # Dockerfile du repo et contexte de build, relatifs à la racine du repo.
+  - name: dockerfile
+    type: string
+  - name: buildContext
+    type: string
+    default: "."
+  - name: appVersion
+    type: string
+    default: $(Build.BuildNumber)
+  - name: containerPort
+    type: string
+    default: "3000"
+  - name: pathPrefix
+    type: string
+    default: "/api"
+  - name: memLimit
+    type: string
+    default: "256m"
+  # Réseaux Docker externes rejoints en plus de PLATFORM_NETWORK (base de données...).
+  - name: extraNetworks
+    type: object
+    default: []
+  # Variables (secrets compris) écrites dans le fichier .env du conteneur sur le serveur.
+  - name: envVariables
+    type: object
+    default: []
+  - name: checkUrl
+    type: string
+    default: ""
+
+stages:
+  - ${{ each env in parameters.environments }}:
+      - stage: Deploy_${{ replace(env,'-','_') }}_Stage
+        displayName: Deploy '${{ replace(env,'-','_') }}'
+        variables:
+          - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
+              - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
+        jobs:
+          - deployment: Deploy_${{ replace(env,'-','_') }}
+            displayName: "Build & Deploy"
+            pool:
+              name: ${{ parameters.pool }}
+            workspace:
+              clean: all
+            environment: ${{ replace(env,'-','_') }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: templates
+                      path: s/templates
+                    - checkout: self
+                    - template: ../../steps/resolve-basepath-template.yml
+
+                    - script: |
+                        set -e
+                        docker build \
+                          -f $(BASE_PATH)/${{ parameters.dockerfile }} \
+                          --build-arg APP_VERSION="${{ parameters.appVersion }}" \
+                          -t ${{ parameters.imageName }}:$(Build.BuildId) \
+                          $(BASE_PATH)/${{ parameters.buildContext }}
+
+                        mkdir -p $(Agent.TempDirectory)/deploy
+                        docker save ${{ parameters.imageName }}:$(Build.BuildId) \
+                          | gzip > $(Agent.TempDirectory)/deploy/${{ parameters.imageName }}.tar.gz
+
+                        docker image rm ${{ parameters.imageName }}:$(Build.BuildId)
+                      displayName: "Docker build & save"
+
+                    - script: |
+                        set -e
+                        : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
+                        : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
+                        : "${DEPLOY_HOST:?DEPLOY_HOST non défini, charger vars-<projet>-<environnement>.yml}"
+                        DEPLOY_DIR=$(Agent.TempDirectory)/deploy
+                        IMAGE="${{ parameters.imageName }}"
+                        NETWORKS="$PLATFORM_NETWORK ${{ join(' ', parameters.extraNetworks) }}"
+
+                        {
+                          echo "services:"
+                          echo "  $IMAGE:"
+                          echo "    image: $IMAGE:$(Build.BuildId)"
+                          echo "    container_name: $IMAGE"
+                          echo "    restart: unless-stopped"
+                          echo "    env_file: ./$IMAGE.env"
+                          echo "    environment:"
+                          echo "      TZ: $PLATFORM_TIMEZONE"
+                          echo "    mem_limit: ${{ parameters.memLimit }}"
+                          echo "    labels:"
+                          echo "      - \"traefik.enable=true\""
+                          echo "      - \"traefik.docker.network=$PLATFORM_NETWORK\""
+                          echo "      - \"traefik.http.routers.$IMAGE.rule=Host(\`$DEPLOY_HOST\`) && PathPrefix(\`${{ parameters.pathPrefix }}\`)\""
+                          echo "      - \"traefik.http.services.$IMAGE.loadbalancer.server.port=${{ parameters.containerPort }}\""
+                          echo "    networks:"
+                          for n in $NETWORKS; do echo "      - $n"; done
+                          echo ""
+                          echo "networks:"
+                          for n in $NETWORKS; do echo "  $n:"; echo "    external: true"; done
+                        } > $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
+
+                        : > $DEPLOY_DIR/$IMAGE.env
+                        for name in ${{ join(' ', parameters.envVariables) }}; do
+                          value="${!name:-}"
+                          if [ -z "$value" ] || [ "$value" = "\$($name)" ]; then
+                            echo "##vso[task.logissue type=error]Variable $name absente (variable group ou variable secrète du pipeline)."
+                            exit 1
+                          fi
+                          printf '%s=%s\n' "$name" "$value" >> $DEPLOY_DIR/$IMAGE.env
+                        done
+
+                        echo "--- docker-compose.${{ lower(env) }}.yml ---"
+                        cat $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
+                        echo "--- $IMAGE.env : ${{ join(', ', parameters.envVariables) }} ---"
+                      displayName: "Generate docker-compose.${{ lower(env) }}.yml and .env"
+                      env:
+                        PLATFORM_NETWORK: $(PLATFORM_NETWORK)
+                        PLATFORM_TIMEZONE: $(PLATFORM_TIMEZONE)
+                        DEPLOY_HOST: $(DEPLOY_HOST)
+                        ${{ each name in parameters.envVariables }}:
+                          ${{ name }}: $(${{ name }})
+
+                    - task: SSH@0
+                      displayName: "Prepare target folder on server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        runOptions: inline
+                        inline: |
+                          mkdir -p ${{ parameters.targetFolder }}
+                          chmod u+rwx ${{ parameters.targetFolder }}
+
+                    - task: CopyFilesOverSSH@0
+                      displayName: "Transfer files to server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        sourceFolder: $(Agent.TempDirectory)/deploy
+                        contents: |
+                          ${{ parameters.imageName }}.tar.gz
+                          ${{ parameters.imageName }}.env
+                          docker-compose.${{ lower(env) }}.yml
+                        targetFolder: ${{ parameters.targetFolder }}
+                        cleanTargetFolder: false
+
+                    - task: SSH@0
+                      displayName: "Deploy ${{ env }} on server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        runOptions: inline
+                        readyTimeout: "20000"
+                        failOnStdErr: false
+                        inline: |
+                          set -e
+
+                          TARGET_DIR="${{ parameters.targetFolder }}"
+                          chmod 600 $TARGET_DIR/${{ parameters.imageName }}.env
+
+                          echo "→ Chargement image Docker..."
+                          sudo docker load < $TARGET_DIR/${{ parameters.imageName }}.tar.gz
+
+                          echo "→ Nettoyage archive..."
+                          rm -f $TARGET_DIR/${{ parameters.imageName }}.tar.gz
+
+                          echo "→ docker compose up..."
+                          sudo docker compose --progress quiet -p ${{ parameters.imageName }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
+
+                          echo "Application déployée avec succès sur ${{ env }} !"
+
+                    - template: ../../steps/ssh/prune-docker-template.yml
+                      parameters:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+
+                    - ${{ if ne(parameters.checkUrl, '') }}:
+                        - template: ../../steps/check-url-template.yml
+                          parameters:
+                            url: ${{ parameters.checkUrl }}
