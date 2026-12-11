@@ -12,18 +12,35 @@ parameters:
     type: string
   - name: imageName
     type: string
-  - name: nodeVersion
+  # Dockerfile du repo et contexte de build, relatifs à la racine du repo.
+  - name: dockerfile
     type: string
-  # Script npm de build et dossier qu'il produit — voir steps/node/build-template.yml.
-  - name: buildScript
+  - name: buildContext
     type: string
-    default: "build"
-  - name: passViteArgs
-    type: boolean
-    default: true
-  - name: outputDir
+    default: "."
+  - name: appVersion
     type: string
-    default: "dist"
+    default: $(Build.BuildNumber)
+  - name: containerPort
+    type: string
+    default: "3000"
+  - name: pathPrefix
+    type: string
+    default: "/api"
+  - name: memLimit
+    type: string
+    default: "256m"
+  # Réseaux Docker externes rejoints en plus de PLATFORM_NETWORK (base de données...).
+  - name: extraNetworks
+    type: object
+    default: []
+  # Variables (secrets compris) écrites dans le fichier .env du conteneur sur le serveur.
+  - name: envVariables
+    type: object
+    default: []
+  - name: checkUrl
+    type: string
+    default: ""
 
 stages:
   - ${{ each env in parameters.environments }}:
@@ -48,43 +65,20 @@ stages:
                       path: s/templates
                     - checkout: self
                     - template: ../../steps/resolve-basepath-template.yml
-                    - template: ../../steps/node/build-template.yml
-                      parameters:
-                        nodeVersion: ${{ parameters.nodeVersion }}
-                        workingDirectory: $(BASE_PATH)
-                        buildMode: ${{ lower(env) }}
-                        viteBase: $(DEPLOY_PATH)
-                        buildScript: ${{ parameters.buildScript }}
-                        passViteArgs: ${{ parameters.passViteArgs }}
-
-                    - script: ls -la $(Build.SourcesDirectory)
-                      displayName: "Check sources directory"
-
-                    - script: ls -la $(BASE_PATH)/${{ parameters.outputDir }}
-                      displayName: "Check working directory"
-
-                    - script: |
-                        mkdir -p $(Agent.TempDirectory)/docker-build-context
-                        cp -r $(BASE_PATH)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
-                        cp $(TEMPLATES_PATH)/templates/docker/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
-                        cp $(TEMPLATES_PATH)/templates/docker/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
-                      displayName: "Assemble docker build context"
 
                     - script: |
                         set -e
-
-                        # Chargement des variables depuis le .env du repo templates
                         set -a
-                        source $(TEMPLATES_PATH)/templates/docker/.env
+                        source $(TEMPLATES_PATH)/templates/docker/api/.env
                         set +a
-
-                        echo "→ NGINX_VERSION : $NGINX_VERSION"
+                        echo "→ NODE_VERSION : $NODE_VERSION"
 
                         docker build \
-                          --build-arg NGINX_VERSION="$NGINX_VERSION" \
-                          --build-arg APP_BASE_PATH="$(DEPLOY_PATH)" \
+                          -f $(BASE_PATH)/${{ parameters.dockerfile }} \
+                          --build-arg NODE_VERSION="$NODE_VERSION" \
+                          --build-arg APP_VERSION="${{ parameters.appVersion }}" \
                           -t ${{ parameters.imageName }}:$(Build.BuildId) \
-                          $(Agent.TempDirectory)/docker-build-context
+                          $(BASE_PATH)/${{ parameters.buildContext }}
 
                         mkdir -p $(Agent.TempDirectory)/deploy
                         docker save ${{ parameters.imageName }}:$(Build.BuildId) \
@@ -95,21 +89,45 @@ stages:
 
                     - script: |
                         set -e
-                        export IMAGE_NAME="${{ parameters.imageName }}"
-                        export BUILD_ID="$(Build.BuildId)"
-                        export DEPLOY_HOST="$(DEPLOY_HOST)"
-                        export DEPLOY_PATH="$(DEPLOY_PATH)"
-                        export PLATFORM_NETWORK="$(PLATFORM_NETWORK)"
-                        export PLATFORM_TIMEZONE="$(PLATFORM_TIMEZONE)"
                         : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
                         : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
+                        : "${DEPLOY_HOST:?DEPLOY_HOST non défini, charger vars-<projet>-<environnement>.yml}"
+                        DEPLOY_DIR=$(Agent.TempDirectory)/deploy
+                        IMAGE="${{ parameters.imageName }}"
 
-                        envsubst < $(TEMPLATES_PATH)/templates/docker/docker-compose.template.yml \
-                          > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
+                        export IMAGE_NAME="$IMAGE" BUILD_ID="$(Build.BuildId)" PLATFORM_NETWORK PLATFORM_TIMEZONE DEPLOY_HOST
+                        export MEM_LIMIT="${{ parameters.memLimit }}" PATH_PREFIX="${{ parameters.pathPrefix }}" CONTAINER_PORT="${{ parameters.containerPort }}"
+                        EXTRA_SERVICE_NETWORKS=""
+                        EXTRA_NETWORKS=""
+                        for n in ${{ join(' ', parameters.extraNetworks) }}; do
+                          EXTRA_SERVICE_NETWORKS="$EXTRA_SERVICE_NETWORKS"$'\n'"      - $n"
+                          EXTRA_NETWORKS="$EXTRA_NETWORKS"$'\n'"  $n:"$'\n'"    external: true"
+                        done
+                        export EXTRA_SERVICE_NETWORKS EXTRA_NETWORKS
+
+                        envsubst < $(TEMPLATES_PATH)/templates/docker/api/docker-compose.template.yml \
+                          > $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
+
+                        : > $DEPLOY_DIR/$IMAGE.env
+                        for name in ${{ join(' ', parameters.envVariables) }}; do
+                          value="${!name:-}"
+                          if [ -z "$value" ] || [ "$value" = "\$($name)" ]; then
+                            echo "##vso[task.logissue type=error]Variable $name absente (variable group ou variable secrète du pipeline)."
+                            exit 1
+                          fi
+                          printf '%s=%s\n' "$name" "$value" >> $DEPLOY_DIR/$IMAGE.env
+                        done
 
                         echo "--- docker-compose.${{ lower(env) }}.yml ---"
-                        cat $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
-                      displayName: "Generate docker-compose.${{ lower(env) }}.yml"
+                        cat $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
+                        echo "--- $IMAGE.env : ${{ join(', ', parameters.envVariables) }} ---"
+                      displayName: "Generate docker-compose.${{ lower(env) }}.yml and .env"
+                      env:
+                        PLATFORM_NETWORK: $(PLATFORM_NETWORK)
+                        PLATFORM_TIMEZONE: $(PLATFORM_TIMEZONE)
+                        DEPLOY_HOST: $(DEPLOY_HOST)
+                        ${{ each name in parameters.envVariables }}:
+                          ${{ name }}: $(${{ name }})
 
                     - task: SSH@0
                       displayName: "Prepare target folder on server"
@@ -127,6 +145,7 @@ stages:
                         sourceFolder: $(Agent.TempDirectory)/deploy
                         contents: |
                           ${{ parameters.imageName }}.tar.gz
+                          ${{ parameters.imageName }}.env
                           docker-compose.${{ lower(env) }}.yml
                         targetFolder: ${{ parameters.targetFolder }}
                         cleanTargetFolder: false
@@ -142,6 +161,7 @@ stages:
                           set -e
 
                           TARGET_DIR="${{ parameters.targetFolder }}"
+                          chmod 600 $TARGET_DIR/${{ parameters.imageName }}.env
 
                           echo "→ Chargement image Docker..."
                           sudo docker load < $TARGET_DIR/${{ parameters.imageName }}.tar.gz
@@ -158,7 +178,7 @@ stages:
                       parameters:
                         sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
 
-                    - ${{ if ne(variables.CHECK_URL, 'null') }}:
+                    - ${{ if ne(parameters.checkUrl, '') }}:
                         - template: ../../steps/check-url-template.yml
                           parameters:
-                            url: ${{ variables.CHECK_URL }}
+                            url: ${{ parameters.checkUrl }}
