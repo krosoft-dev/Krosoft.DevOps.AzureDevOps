@@ -1,0 +1,164 @@
+parameters:
+  - name: pool
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+  - name: envVariablesFilePrefix
+    type: string
+    default: null
+  - name: environments
+    type: object
+  - name: targetFolder
+    type: string
+  - name: imageName
+    type: string
+  - name: nodeVersion
+    type: string
+  # Script npm de build et dossier qu'il produit — voir steps/node/build-template.yml.
+  - name: buildScript
+    type: string
+    default: "build"
+  - name: passViteArgs
+    type: boolean
+    default: true
+  - name: outputDir
+    type: string
+    default: "dist"
+
+stages:
+  - ${{ each env in parameters.environments }}:
+      - stage: Deploy_${{ replace(env,'-','_') }}_Stage
+        displayName: Deploy '${{ replace(env,'-','_') }}'
+        variables:
+          - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
+              - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
+        jobs:
+          - deployment: Deploy_${{ replace(env,'-','_') }}
+            displayName: "Build & Deploy"
+            pool:
+              name: ${{ parameters.pool }}
+            workspace:
+              clean: all
+            environment: ${{ replace(env,'-','_') }}
+            strategy:
+              runOnce:
+                deploy:
+                  steps:
+                    - checkout: templates
+                      path: s/templates
+                    - checkout: self
+                    - template: ../../steps/resolve-basepath-template.yml
+                    - template: ../../steps/node/build-template.yml
+                      parameters:
+                        nodeVersion: ${{ parameters.nodeVersion }}
+                        workingDirectory: $(BASE_PATH)
+                        buildMode: ${{ lower(env) }}
+                        viteBase: $(DEPLOY_PATH)
+                        buildScript: ${{ parameters.buildScript }}
+                        passViteArgs: ${{ parameters.passViteArgs }}
+
+                    - script: ls -la $(Build.SourcesDirectory)
+                      displayName: "Check sources directory"
+
+                    - script: ls -la $(BASE_PATH)/${{ parameters.outputDir }}
+                      displayName: "Check working directory"
+
+                    - script: |
+                        mkdir -p $(Agent.TempDirectory)/docker-build-context
+                        cp -r $(BASE_PATH)/${{ parameters.outputDir }}                  $(Agent.TempDirectory)/docker-build-context/dist
+                        cp $(TEMPLATES_PATH)/templates/docker/ui/Dockerfile               $(Agent.TempDirectory)/docker-build-context/Dockerfile
+                        cp $(TEMPLATES_PATH)/templates/docker/ui/nginx.conf.template      $(Agent.TempDirectory)/docker-build-context/nginx.conf.template
+                      displayName: "Assemble docker build context"
+
+                    - script: |
+                        set -e
+
+                        # Chargement des variables depuis le .env du repo templates
+                        set -a
+                        source $(TEMPLATES_PATH)/templates/docker/ui/.env
+                        set +a
+
+                        echo "→ NGINX_VERSION : $NGINX_VERSION"
+
+                        docker build \
+                          --build-arg NGINX_VERSION="$NGINX_VERSION" \
+                          --build-arg APP_BASE_PATH="$(DEPLOY_PATH)" \
+                          -t ${{ parameters.imageName }}:$(Build.BuildId) \
+                          $(Agent.TempDirectory)/docker-build-context
+
+                        mkdir -p $(Agent.TempDirectory)/deploy
+                        docker save ${{ parameters.imageName }}:$(Build.BuildId) \
+                          | gzip > $(Agent.TempDirectory)/deploy/${{ parameters.imageName }}.tar.gz
+
+                        docker image rm ${{ parameters.imageName }}:$(Build.BuildId)
+                      displayName: "Docker build & save"
+
+                    - script: |
+                        set -e
+                        export IMAGE_NAME="${{ parameters.imageName }}"
+                        export BUILD_ID="$(Build.BuildId)"
+                        export DEPLOY_HOST="$(DEPLOY_HOST)"
+                        export DEPLOY_PATH="$(DEPLOY_PATH)"
+                        export PLATFORM_NETWORK="$(PLATFORM_NETWORK)"
+                        export PLATFORM_TIMEZONE="$(PLATFORM_TIMEZONE)"
+                        : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
+                        : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
+
+                        envsubst < $(TEMPLATES_PATH)/templates/docker/ui/docker-compose.template.yml \
+                          > $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
+
+                        echo "--- docker-compose.${{ lower(env) }}.yml ---"
+                        cat $(Agent.TempDirectory)/deploy/docker-compose.${{ lower(env) }}.yml
+                      displayName: "Generate docker-compose.${{ lower(env) }}.yml"
+
+                    - task: SSH@0
+                      displayName: "Prepare target folder on server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        runOptions: inline
+                        inline: |
+                          mkdir -p ${{ parameters.targetFolder }}
+                          chmod u+rwx ${{ parameters.targetFolder }}
+
+                    - task: CopyFilesOverSSH@0
+                      displayName: "Transfer files to server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        sourceFolder: $(Agent.TempDirectory)/deploy
+                        contents: |
+                          ${{ parameters.imageName }}.tar.gz
+                          docker-compose.${{ lower(env) }}.yml
+                        targetFolder: ${{ parameters.targetFolder }}
+                        cleanTargetFolder: false
+
+                    - task: SSH@0
+                      displayName: "Deploy ${{ env }} on server"
+                      inputs:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                        runOptions: inline
+                        readyTimeout: "20000"
+                        failOnStdErr: false
+                        inline: |
+                          set -e
+
+                          TARGET_DIR="${{ parameters.targetFolder }}"
+
+                          echo "→ Chargement image Docker..."
+                          sudo docker load < $TARGET_DIR/${{ parameters.imageName }}.tar.gz
+
+                          echo "→ Nettoyage archive..."
+                          rm -f $TARGET_DIR/${{ parameters.imageName }}.tar.gz
+
+                          echo "→ docker compose up..."
+                          sudo docker compose --progress quiet -p ${{ parameters.imageName }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
+
+                          echo "Application déployée avec succès sur ${{ env }} !"
+
+                    - template: ../../steps/ssh/prune-docker-template.yml
+                      parameters:
+                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+
+                    - ${{ if ne(variables.CHECK_URL, 'null') }}:
+                        - template: ../../steps/check-url-template.yml
+                          parameters:
+                            url: ${{ variables.CHECK_URL }}
