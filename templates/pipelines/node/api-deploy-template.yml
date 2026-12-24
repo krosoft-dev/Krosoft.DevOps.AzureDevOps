@@ -41,18 +41,15 @@ parameters:
   - name: checkUrl
     type: string
     default: ""
-  # Base Postgres à créer avant le déploiement (voir steps/ssh/postgres-database-template.yml) :
-  # nom de la variable secrète qui porte l'URL de connexion ; vide = pas d'étape.
-  - name: postgresUrlVariable
-    type: string
-    default: ""
-  # Conteneur Postgres du serveur ; vide = l'hôte de l'URL.
-  - name: postgresContainer
-    type: string
-    default: ""
-  - name: postgresAdminUser
-    type: string
-    default: "postgres"
+  # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
+  # (ex : steps/ssh/postgres-database-template.yml).
+  - name: postCopySteps
+    type: stepList
+    default: []
+  # Étapes jouées en dernier, après le démarrage du conteneur et le check d'URL.
+  - name: postDeploySteps
+    type: stepList
+    default: []
 
 stages:
   - ${{ each env in parameters.environments }}:
@@ -150,15 +147,6 @@ stages:
                           mkdir -p ${{ parameters.targetFolder }}
                           chmod u+rwx ${{ parameters.targetFolder }}
 
-                    - ${{ if ne(parameters.postgresUrlVariable, '') }}:
-                        - template: ../../steps/ssh/postgres-database-template.yml
-                          parameters:
-                            sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-                            targetFolder: ${{ parameters.targetFolder }}
-                            urlVariable: ${{ parameters.postgresUrlVariable }}
-                            container: ${{ parameters.postgresContainer }}
-                            adminUser: ${{ parameters.postgresAdminUser }}
-
                     - task: CopyFilesOverSSH@0
                       displayName: "Transfer files to server"
                       inputs:
@@ -170,6 +158,8 @@ stages:
                           docker-compose.${{ lower(env) }}.yml
                         targetFolder: ${{ parameters.targetFolder }}
                         cleanTargetFolder: false
+
+                    - ${{ parameters.postCopySteps }}
 
                     - task: SSH@0
                       displayName: "Deploy ${{ env }} on server"
@@ -203,3 +193,5 @@ stages:
                         - template: ../../steps/check-url-template.yml
                           parameters:
                             url: ${{ parameters.checkUrl }}
+
+                    - ${{ parameters.postDeploySteps }}
