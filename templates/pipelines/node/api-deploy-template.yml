@@ -41,6 +41,18 @@ parameters:
   - name: checkUrl
     type: string
     default: ""
+  # Base Postgres à créer avant le déploiement (voir steps/ssh/postgres-database-template.yml) :
+  # nom de la variable secrète qui porte l'URL de connexion ; vide = pas d'étape.
+  - name: postgresUrlVariable
+    type: string
+    default: ""
+  # Conteneur Postgres du serveur ; vide = l'hôte de l'URL.
+  - name: postgresContainer
+    type: string
+    default: ""
+  - name: postgresAdminUser
+    type: string
+    default: "postgres"
 
 stages:
   - ${{ each env in parameters.environments }}:
@@ -137,6 +149,15 @@ stages:
                         inline: |
                           mkdir -p ${{ parameters.targetFolder }}
                           chmod u+rwx ${{ parameters.targetFolder }}
+
+                    - ${{ if ne(parameters.postgresUrlVariable, '') }}:
+                        - template: ../../steps/ssh/postgres-database-template.yml
+                          parameters:
+                            sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                            targetFolder: ${{ parameters.targetFolder }}
+                            urlVariable: ${{ parameters.postgresUrlVariable }}
+                            container: ${{ parameters.postgresContainer }}
+                            adminUser: ${{ parameters.postgresAdminUser }}
 
                     - task: CopyFilesOverSSH@0
                       displayName: "Transfer files to server"

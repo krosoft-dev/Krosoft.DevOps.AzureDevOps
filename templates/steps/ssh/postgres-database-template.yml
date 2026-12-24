@@ -1,0 +1,80 @@
+# Crée, s'ils n'existent pas, le rôle et la base décrits par une URL Postgres
+# (postgres://<rôle>:<mot de passe>@<hôte>:<port>/<base>), dans un conteneur
+# Postgres du serveur. Idempotent : le mot de passe du rôle est réaligné sur l'URL
+# à chaque passage. Le script SQL transite par le serveur (chmod 600) puis est supprimé.
+parameters:
+  - name: sshEndpoint
+    type: string
+  # Dossier du serveur où déposer le script SQL le temps de l'exécution.
+  - name: targetFolder
+    type: string
+  # Nom de la variable (secrète) du pipeline qui contient l'URL de connexion.
+  - name: urlVariable
+    type: string
+  # Conteneur Postgres sur le serveur ; vide = l'hôte de l'URL.
+  - name: container
+    type: string
+    default: ""
+  # Superutilisateur du conteneur, connecté par le socket local (sans mot de passe).
+  - name: adminUser
+    type: string
+    default: "postgres"
+
+steps:
+  - script: |
+      set -e
+      if [ -z "$PG_URL" ] || [ "$PG_URL" = "\$(${{ parameters.urlVariable }})" ]; then
+        echo "##vso[task.logissue type=error]Variable ${{ parameters.urlVariable }} absente (variable group ou variable secrète du pipeline)."
+        exit 1
+      fi
+      re='^postgres(ql)?://([^:@/]+):([^@/]*)@([^:/?]+)(:[0-9]+)?/([^?]+)'
+      if [[ ! "$PG_URL" =~ $re ]]; then
+        echo "##vso[task.logissue type=error]${{ parameters.urlVariable }} doit avoir la forme postgres://<rôle>:<mot de passe>@<hôte>:<port>/<base>."
+        exit 1
+      fi
+      decode() { local s="${1//+/ }"; printf '%b' "${s//%/\\x}"; }
+      ROLE=$(decode "${BASH_REMATCH[2]}")
+      PASSWORD=$(decode "${BASH_REMATCH[3]}")
+      HOST="${BASH_REMATCH[4]}"
+      DATABASE=$(decode "${BASH_REMATCH[6]}")
+      ident() { printf '"%s"' "${1//\"/\"\"}"; }
+      literal() { printf "'%s'" "${1//\'/\'\'}"; }
+
+      mkdir -p $(Agent.TempDirectory)/postgres
+      SQL=$(Agent.TempDirectory)/postgres/postgres-database.sql
+      umask 077
+      {
+        echo "SELECT 'CREATE ROLE ' || quote_ident($(literal "$ROLE")) || ' LOGIN' WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = $(literal "$ROLE"))"
+        echo '\gexec'
+        echo "ALTER ROLE $(ident "$ROLE") WITH LOGIN PASSWORD $(literal "$PASSWORD");"
+        echo "SELECT 'CREATE DATABASE ' || quote_ident($(literal "$DATABASE")) || ' OWNER ' || quote_ident($(literal "$ROLE")) WHERE NOT EXISTS (SELECT FROM pg_database WHERE datname = $(literal "$DATABASE"))"
+        echo '\gexec'
+      } > "$SQL"
+
+      CONTAINER="${{ parameters.container }}"
+      echo "##vso[task.setvariable variable=POSTGRES_CONTAINER]${CONTAINER:-$HOST}"
+      echo "→ Rôle « $ROLE » et base « $DATABASE » dans le conteneur « ${CONTAINER:-$HOST} »"
+    displayName: "Generate Postgres database script"
+    env:
+      PG_URL: $(${{ parameters.urlVariable }})
+
+  - task: CopyFilesOverSSH@0
+    displayName: "Transfer Postgres database script"
+    inputs:
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      sourceFolder: $(Agent.TempDirectory)/postgres
+      contents: postgres-database.sql
+      targetFolder: ${{ parameters.targetFolder }}
+      cleanTargetFolder: false
+
+  - template: ssh-template.yml
+    parameters:
+      displayName: "Ensure Postgres role and database"
+      sshEndpoint: ${{ parameters.sshEndpoint }}
+      inlineScript: |
+        set -e
+        SQL="${{ parameters.targetFolder }}/postgres-database.sql"
+        chmod 600 "$SQL"
+        trap 'rm -f "$SQL"' EXIT
+        sudo docker exec -i $(POSTGRES_CONTAINER) psql -v ON_ERROR_STOP=1 -q -U ${{ parameters.adminUser }} -d postgres < "$SQL"
+        echo "Rôle et base prêts."
