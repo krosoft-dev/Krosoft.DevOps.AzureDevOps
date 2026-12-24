@@ -41,6 +41,15 @@ parameters:
   - name: checkUrl
     type: string
     default: ""
+  # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
+  # (ex : steps/ssh/postgres-database-template.yml).
+  - name: postCopySteps
+    type: stepList
+    default: []
+  # Étapes jouées en dernier, après le démarrage du conteneur et le check d'URL.
+  - name: postDeploySteps
+    type: stepList
+    default: []
 
 stages:
   - ${{ each env in parameters.environments }}:
@@ -150,6 +159,8 @@ stages:
                         targetFolder: ${{ parameters.targetFolder }}
                         cleanTargetFolder: false
 
+                    - ${{ parameters.postCopySteps }}
+
                     - task: SSH@0
                       displayName: "Deploy ${{ env }} on server"
                       inputs:
@@ -182,3 +193,5 @@ stages:
                         - template: ../../steps/check-url-template.yml
                           parameters:
                             url: ${{ parameters.checkUrl }}
+
+                    - ${{ parameters.postDeploySteps }}
