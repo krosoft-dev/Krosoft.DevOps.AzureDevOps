@@ -3,11 +3,19 @@
   "extends": ["github>krosoft-dev/krosoft-tooling-renovate"],
   "customManagers": [
     {
-      "description": "nginx version used by the docker template (passed as --build-arg NGINX_VERSION)",
+      "description": "nginx version used by the ui docker template (passed as --build-arg NGINX_VERSION)",
       "customType": "regex",
-      "managerFilePatterns": ["/^templates/docker/\\.env$/"],
+      "managerFilePatterns": ["/^templates/docker/ui/\\.env$/"],
       "matchStrings": ["NGINX_VERSION=(?<currentValue>\\S+)"],
       "depNameTemplate": "nginx",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "Node version used by the api docker template (passed as --build-arg NODE_VERSION)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^templates/docker/api/\\.env$/"],
+      "matchStrings": ["NODE_VERSION=(?<currentValue>\\S+)"],
+      "depNameTemplate": "node",
       "datasourceTemplate": "docker"
     }
   ]
