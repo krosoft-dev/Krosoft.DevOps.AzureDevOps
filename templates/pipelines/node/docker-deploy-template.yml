@@ -1,0 +1,42 @@
+# Obsolète : ancien nom de ui-deploy-template.yml, gardé le temps de la migration.
+# Remplacer « node/docker-deploy-template.yml » par « node/ui-deploy-template.yml »
+# dans les pipelines (mêmes paramètres). Ce relais sera supprimé ensuite.
+parameters:
+  - name: pool
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+  - name: envVariablesFilePrefix
+    type: string
+    default: null
+  - name: environments
+    type: object
+  - name: targetFolder
+    type: string
+  - name: imageName
+    type: string
+  - name: nodeVersion
+    type: string
+  - name: buildScript
+    type: string
+    default: "build"
+  - name: passViteArgs
+    type: boolean
+    default: true
+  - name: outputDir
+    type: string
+    default: "dist"
+
+stages:
+  - template: ui-deploy-template.yml
+    parameters:
+      pool: ${{ parameters.pool }}
+      sshEndpointPrefix: ${{ parameters.sshEndpointPrefix }}
+      envVariablesFilePrefix: ${{ parameters.envVariablesFilePrefix }}
+      environments: ${{ parameters.environments }}
+      targetFolder: ${{ parameters.targetFolder }}
+      imageName: ${{ parameters.imageName }}
+      nodeVersion: ${{ parameters.nodeVersion }}
+      buildScript: ${{ parameters.buildScript }}
+      passViteArgs: ${{ parameters.passViteArgs }}
+      outputDir: ${{ parameters.outputDir }}
