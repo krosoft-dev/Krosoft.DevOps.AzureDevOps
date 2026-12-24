@@ -120,8 +120,8 @@ stages:
                         : > $DEPLOY_DIR/$IMAGE.env
                         for name in ${{ join(' ', parameters.envVariables) }}; do
                           value="${!name:-}"
-                          if [ -z "$value" ] || [ "$value" = "\$($name)" ]; then
-                            echo "##vso[task.logissue type=error]Variable $name absente (variable group ou variable secrète du pipeline)."
+                          if [ -z "$value" ] || [[ "$value" == *'$('* ]]; then
+                            echo "##vso[task.logissue type=error]Variable $name absente ou qui référence une variable non définie (variable group ou variable secrète du pipeline)."
                             exit 1
                           fi
                           printf '%s=%s\n' "$name" "$value" >> $DEPLOY_DIR/$IMAGE.env
