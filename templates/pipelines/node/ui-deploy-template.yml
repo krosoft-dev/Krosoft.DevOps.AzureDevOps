@@ -24,6 +24,10 @@ parameters:
   - name: outputDir
     type: string
     default: "dist"
+  # URL vérifiée après le déploiement (vide = pas de check), comme dans api-deploy-template.yml.
+  - name: checkUrl
+    type: string
+    default: ""
 
 stages:
   - ${{ each env in parameters.environments }}:
@@ -158,7 +162,7 @@ stages:
                       parameters:
                         sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
 
-                    - ${{ if ne(variables.CHECK_URL, 'null') }}:
+                    - ${{ if ne(parameters.checkUrl, '') }}:
                         - template: ../../steps/check-url-template.yml
                           parameters:
-                            url: ${{ variables.CHECK_URL }}
+                            url: ${{ parameters.checkUrl }}
