@@ -23,8 +23,8 @@ parameters:
 steps:
   - script: |
       set -e
-      if [ -z "$PG_URL" ] || [ "$PG_URL" = "\$(${{ parameters.urlVariable }})" ]; then
-        echo "##vso[task.logissue type=error]Variable ${{ parameters.urlVariable }} absente (variable group ou variable secrète du pipeline)."
+      if [ -z "$PG_URL" ] || [[ "$PG_URL" == *'$('* ]]; then
+        echo "##vso[task.logissue type=error]Variable ${{ parameters.urlVariable }} absente ou qui référence une variable non définie (variable group ou variable secrète du pipeline)."
         exit 1
       fi
       re='^postgres(ql)?://([^:@/]+):([^@/]*)@([^:/?]+)(:[0-9]+)?/([^?]+)'
