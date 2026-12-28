@@ -42,7 +42,8 @@ parameters:
     type: string
     default: ""
   # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
-  # (ex : steps/ssh/postgres-database-template.yml).
+  # (ex : steps/ssh/postgres-database-template.yml). Elles peuvent lire $(DEPLOY_SSH_ENDPOINT)
+  # et $(DEPLOY_TARGET_FOLDER) de l'environnement en cours.
   - name: postCopySteps
     type: stepList
     default: []
@@ -58,6 +59,11 @@ stages:
         variables:
           - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
               - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
+          # Pour les étapes de l'appelant (postCopySteps, postDeploySteps), propres à l'environnement.
+          - name: DEPLOY_SSH_ENDPOINT
+            value: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+          - name: DEPLOY_TARGET_FOLDER
+            value: ${{ parameters.targetFolder }}
         jobs:
           - deployment: Deploy_${{ replace(env,'-','_') }}
             displayName: "Build & Deploy"
