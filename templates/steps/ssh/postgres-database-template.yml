@@ -3,16 +3,12 @@
 # Postgres du serveur. Idempotent : le mot de passe du rôle est réaligné sur l'URL
 # à chaque passage. Le script SQL transite par le serveur (chmod 600) puis est supprimé.
 parameters:
-  # Vides = l'endpoint et le dossier de l'environnement en cours, variables DEPLOY_SSH_ENDPOINT
-  # et DEPLOY_TARGET_FOLDER du stage (posées par node/api-deploy-template.yml). Lues en
-  # expression de template : une connexion de service doit être connue à la compilation.
+  # Fournis par node/api-deploy-template.yml quand ce template est passé en postCopyTemplates.
   - name: sshEndpoint
     type: string
-    default: ""
   # Dossier du serveur où déposer le script SQL le temps de l'exécution.
   - name: targetFolder
     type: string
-    default: ""
   # Nom de la variable (secrète) du pipeline qui contient l'URL de connexion.
   - name: urlVariable
     type: string
@@ -66,19 +62,19 @@ steps:
   - task: CopyFilesOverSSH@0
     displayName: "Transfer Postgres database script"
     inputs:
-      sshEndpoint: ${{ coalesce(parameters.sshEndpoint, variables.DEPLOY_SSH_ENDPOINT) }}
+      sshEndpoint: ${{ parameters.sshEndpoint }}
       sourceFolder: $(Agent.TempDirectory)/postgres
       contents: postgres-database.sql
-      targetFolder: ${{ coalesce(parameters.targetFolder, variables.DEPLOY_TARGET_FOLDER) }}
+      targetFolder: ${{ parameters.targetFolder }}
       cleanTargetFolder: false
 
   - template: ssh-template.yml
     parameters:
       displayName: "Ensure Postgres role and database"
-      sshEndpoint: ${{ coalesce(parameters.sshEndpoint, variables.DEPLOY_SSH_ENDPOINT) }}
+      sshEndpoint: ${{ parameters.sshEndpoint }}
       inlineScript: |
         set -e
-        SQL="${{ coalesce(parameters.targetFolder, variables.DEPLOY_TARGET_FOLDER) }}/postgres-database.sql"
+        SQL="${{ parameters.targetFolder }}/postgres-database.sql"
         chmod 600 "$SQL"
         trap 'rm -f "$SQL"' EXIT
         sudo docker exec -i $(POSTGRES_CONTAINER) psql -v ON_ERROR_STOP=1 -q -U ${{ parameters.adminUser }} -d postgres < "$SQL"

@@ -42,10 +42,15 @@ parameters:
     type: string
     default: ""
   # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
-  # (ex : steps/ssh/postgres-database-template.yml). Elles peuvent lire DEPLOY_SSH_ENDPOINT et
-  # DEPLOY_TARGET_FOLDER de l'environnement en cours, en ${{ variables.X }} pour une connexion de service.
+  # Elles sont compilées chez l'appelant : elles ne connaissent pas l'environnement en cours.
   - name: postCopySteps
     type: stepList
+    default: []
+  # Templates d'étapes joués au même moment, auxquels le template ajoute sshEndpoint et
+  # targetFolder de l'environnement en cours : [{ template: <chemin>@<repo>, parameters: {...} }]
+  # (ex : templates/steps/ssh/postgres-database-template.yml@templates).
+  - name: postCopyTemplates
+    type: object
     default: []
   # Étapes jouées en dernier, après le démarrage du conteneur et le check d'URL.
   - name: postDeploySteps
@@ -59,11 +64,6 @@ stages:
         variables:
           - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
               - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
-          # Pour les étapes de l'appelant (postCopySteps, postDeploySteps), propres à l'environnement.
-          - name: DEPLOY_SSH_ENDPOINT
-            value: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-          - name: DEPLOY_TARGET_FOLDER
-            value: ${{ parameters.targetFolder }}
         jobs:
           - deployment: Deploy_${{ replace(env,'-','_') }}
             displayName: "Build & Deploy"
@@ -166,6 +166,13 @@ stages:
                         cleanTargetFolder: false
 
                     - ${{ parameters.postCopySteps }}
+
+                    - ${{ each step in parameters.postCopyTemplates }}:
+                        - template: ${{ step.template }}
+                          parameters:
+                            sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
+                            targetFolder: ${{ parameters.targetFolder }}
+                            ${{ insert }}: ${{ step.parameters }}
 
                     - task: SSH@0
                       displayName: "Deploy ${{ env }} on server"
