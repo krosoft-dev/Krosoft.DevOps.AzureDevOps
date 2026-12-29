@@ -87,6 +87,8 @@ jobs:
                   -f $(BASE_PATH)/${{ parameters.dockerfile }} \
                   --build-arg NODE_VERSION="$NODE_VERSION" \
                   --build-arg APP_VERSION="${{ parameters.appVersion }}" \
+                  --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                  --build-arg BUILD_COMMIT="$(Build.SourceVersion)" \
                   -t ${{ parameters.imageName }}:$(Build.BuildId) \
                   $(BASE_PATH)/${{ parameters.buildContext }}
 
