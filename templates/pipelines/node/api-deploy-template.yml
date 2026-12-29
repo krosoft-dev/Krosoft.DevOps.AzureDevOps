@@ -42,8 +42,8 @@ parameters:
     type: string
     default: ""
   # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
-  # (ex : steps/ssh/postgres-database-template.yml). Elles peuvent lire $(DEPLOY_SSH_ENDPOINT)
-  # et $(DEPLOY_TARGET_FOLDER) de l'environnement en cours.
+  # (ex : steps/ssh/postgres-database-template.yml). Elles peuvent lire DEPLOY_SSH_ENDPOINT et
+  # DEPLOY_TARGET_FOLDER de l'environnement en cours, en ${{ variables.X }} pour une connexion de service.
   - name: postCopySteps
     type: stepList
     default: []
