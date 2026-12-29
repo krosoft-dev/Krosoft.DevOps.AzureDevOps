@@ -1,0 +1,94 @@
+# Comme api-deploy-template.yml, avec création du rôle et de la base Postgres avant le démarrage.
+parameters:
+  - name: pool
+    type: object
+  - name: sshEndpointPrefix
+    type: string
+  - name: envVariablesFilePrefix
+    type: string
+    default: null
+  - name: environments
+    type: object
+  - name: targetFolder
+    type: string
+  - name: imageName
+    type: string
+  # Dockerfile du repo et contexte de build, relatifs à la racine du repo.
+  - name: dockerfile
+    type: string
+  - name: buildContext
+    type: string
+    default: "."
+  - name: appVersion
+    type: string
+    default: $(Build.BuildNumber)
+  - name: containerPort
+    type: string
+    default: "3000"
+  - name: pathPrefix
+    type: string
+    default: "/api"
+  - name: memLimit
+    type: string
+    default: "256m"
+  # Réseaux Docker externes rejoints en plus de PLATFORM_NETWORK (base de données...).
+  - name: extraNetworks
+    type: object
+    default: []
+  # Variables (secrets compris) écrites dans le fichier .env du conteneur sur le serveur.
+  - name: envVariables
+    type: object
+    default: []
+  - name: checkUrl
+    type: string
+    default: ""
+  # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur.
+  - name: postCopySteps
+    type: stepList
+    default: []
+  # Étapes jouées en dernier, après le démarrage du conteneur et le check d'URL.
+  - name: postDeploySteps
+    type: stepList
+    default: []
+  # Variable (secrète ou non) qui porte l'URL postgres://<rôle>:<mot de passe>@<hôte>:<port>/<base> :
+  # le rôle et la base sont créés s'ils manquent avant le démarrage du conteneur.
+  - name: databaseUrlVariable
+    type: string
+  # Conteneur Postgres du serveur ; vide = l'hôte de l'URL.
+  - name: databaseContainer
+    type: string
+    default: ""
+  # Superutilisateur du conteneur, connecté par le socket local.
+  - name: databaseAdminUser
+    type: string
+    default: "postgres"
+
+stages:
+  - ${{ each env in parameters.environments }}:
+      - stage: Deploy_${{ replace(env,'-','_') }}_Stage
+        displayName: Deploy '${{ replace(env,'-','_') }}'
+        variables:
+          - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
+              - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
+        jobs:
+          - template: ../../jobs/node/api-deploy-environment-template.yml
+            parameters:
+              environment: ${{ env }}
+              pool: ${{ parameters.pool }}
+              sshEndpointPrefix: ${{ parameters.sshEndpointPrefix }}
+              targetFolder: ${{ parameters.targetFolder }}
+              imageName: ${{ parameters.imageName }}
+              dockerfile: ${{ parameters.dockerfile }}
+              buildContext: ${{ parameters.buildContext }}
+              appVersion: ${{ parameters.appVersion }}
+              containerPort: ${{ parameters.containerPort }}
+              pathPrefix: ${{ parameters.pathPrefix }}
+              memLimit: ${{ parameters.memLimit }}
+              extraNetworks: ${{ parameters.extraNetworks }}
+              envVariables: ${{ parameters.envVariables }}
+              checkUrl: ${{ parameters.checkUrl }}
+              postCopySteps: ${{ parameters.postCopySteps }}
+              postDeploySteps: ${{ parameters.postDeploySteps }}
+              databaseUrlVariable: ${{ parameters.databaseUrlVariable }}
+              databaseContainer: ${{ parameters.databaseContainer }}
+              databaseAdminUser: ${{ parameters.databaseAdminUser }}

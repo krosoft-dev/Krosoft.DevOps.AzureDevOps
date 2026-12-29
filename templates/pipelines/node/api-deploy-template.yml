@@ -41,9 +41,7 @@ parameters:
   - name: checkUrl
     type: string
     default: ""
-  # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur
-  # (ex : steps/ssh/postgres-database-template.yml). Elles peuvent lire DEPLOY_SSH_ENDPOINT et
-  # DEPLOY_TARGET_FOLDER de l'environnement en cours, en ${{ variables.X }} pour une connexion de service.
+  # Étapes jouées après la copie des fichiers sur le serveur, avant le démarrage du conteneur.
   - name: postCopySteps
     type: stepList
     default: []
@@ -59,145 +57,22 @@ stages:
         variables:
           - ${{ if ne(parameters.envVariablesFilePrefix, 'null') }}:
               - template: ${{ parameters.envVariablesFilePrefix }}-${{ lower(env) }}.yml@self
-          # Pour les étapes de l'appelant (postCopySteps, postDeploySteps), propres à l'environnement.
-          - name: DEPLOY_SSH_ENDPOINT
-            value: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-          - name: DEPLOY_TARGET_FOLDER
-            value: ${{ parameters.targetFolder }}
         jobs:
-          - deployment: Deploy_${{ replace(env,'-','_') }}
-            displayName: "Build & Deploy"
-            pool:
-              name: ${{ parameters.pool }}
-            workspace:
-              clean: all
-            environment: ${{ replace(env,'-','_') }}
-            strategy:
-              runOnce:
-                deploy:
-                  steps:
-                    - checkout: templates
-                      path: s/templates
-                    - checkout: self
-                    - template: ../../steps/resolve-basepath-template.yml
-
-                    - script: |
-                        set -e
-                        set -a
-                        source $(TEMPLATES_PATH)/templates/docker/api/.env
-                        set +a
-                        echo "→ NODE_VERSION : $NODE_VERSION"
-
-                        docker build \
-                          -f $(BASE_PATH)/${{ parameters.dockerfile }} \
-                          --build-arg NODE_VERSION="$NODE_VERSION" \
-                          --build-arg APP_VERSION="${{ parameters.appVersion }}" \
-                          -t ${{ parameters.imageName }}:$(Build.BuildId) \
-                          $(BASE_PATH)/${{ parameters.buildContext }}
-
-                        mkdir -p $(Agent.TempDirectory)/deploy
-                        docker save ${{ parameters.imageName }}:$(Build.BuildId) \
-                          | gzip > $(Agent.TempDirectory)/deploy/${{ parameters.imageName }}.tar.gz
-
-                        docker image rm ${{ parameters.imageName }}:$(Build.BuildId)
-                      displayName: "Docker build & save"
-
-                    - script: |
-                        set -e
-                        : "${PLATFORM_NETWORK:?PLATFORM_NETWORK non défini, charger vars/vars-<plateforme>.yml@infra}"
-                        : "${PLATFORM_TIMEZONE:?PLATFORM_TIMEZONE non défini, charger vars/vars-<plateforme>.yml@infra}"
-                        : "${DEPLOY_HOST:?DEPLOY_HOST non défini, charger vars-<projet>-<environnement>.yml}"
-                        DEPLOY_DIR=$(Agent.TempDirectory)/deploy
-                        IMAGE="${{ parameters.imageName }}"
-
-                        export IMAGE_NAME="$IMAGE" BUILD_ID="$(Build.BuildId)" PLATFORM_NETWORK PLATFORM_TIMEZONE DEPLOY_HOST
-                        export MEM_LIMIT="${{ parameters.memLimit }}" PATH_PREFIX="${{ parameters.pathPrefix }}" CONTAINER_PORT="${{ parameters.containerPort }}"
-                        EXTRA_SERVICE_NETWORKS=""
-                        EXTRA_NETWORKS=""
-                        for n in ${{ join(' ', parameters.extraNetworks) }}; do
-                          EXTRA_SERVICE_NETWORKS="$EXTRA_SERVICE_NETWORKS"$'\n'"      - $n"
-                          EXTRA_NETWORKS="$EXTRA_NETWORKS"$'\n'"  $n:"$'\n'"    external: true"
-                        done
-                        export EXTRA_SERVICE_NETWORKS EXTRA_NETWORKS
-
-                        envsubst < $(TEMPLATES_PATH)/templates/docker/api/docker-compose.template.yml \
-                          > $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
-
-                        : > $DEPLOY_DIR/$IMAGE.env
-                        for name in ${{ join(' ', parameters.envVariables) }}; do
-                          value="${!name:-}"
-                          if [ -z "$value" ] || [[ "$value" == *'$('* ]]; then
-                            echo "##vso[task.logissue type=error]Variable $name absente ou qui référence une variable non définie (variable group ou variable secrète du pipeline)."
-                            exit 1
-                          fi
-                          printf '%s=%s\n' "$name" "$value" >> $DEPLOY_DIR/$IMAGE.env
-                        done
-
-                        echo "--- docker-compose.${{ lower(env) }}.yml ---"
-                        cat $DEPLOY_DIR/docker-compose.${{ lower(env) }}.yml
-                        echo "--- $IMAGE.env : ${{ join(', ', parameters.envVariables) }} ---"
-                      displayName: "Generate docker-compose.${{ lower(env) }}.yml and .env"
-                      env:
-                        PLATFORM_NETWORK: $(PLATFORM_NETWORK)
-                        PLATFORM_TIMEZONE: $(PLATFORM_TIMEZONE)
-                        DEPLOY_HOST: $(DEPLOY_HOST)
-                        ${{ each name in parameters.envVariables }}:
-                          ${{ name }}: $(${{ name }})
-
-                    - task: SSH@0
-                      displayName: "Prepare target folder on server"
-                      inputs:
-                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-                        runOptions: inline
-                        inline: |
-                          mkdir -p ${{ parameters.targetFolder }}
-                          chmod u+rwx ${{ parameters.targetFolder }}
-
-                    - task: CopyFilesOverSSH@0
-                      displayName: "Transfer files to server"
-                      inputs:
-                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-                        sourceFolder: $(Agent.TempDirectory)/deploy
-                        contents: |
-                          ${{ parameters.imageName }}.tar.gz
-                          ${{ parameters.imageName }}.env
-                          docker-compose.${{ lower(env) }}.yml
-                        targetFolder: ${{ parameters.targetFolder }}
-                        cleanTargetFolder: false
-
-                    - ${{ parameters.postCopySteps }}
-
-                    - task: SSH@0
-                      displayName: "Deploy ${{ env }} on server"
-                      inputs:
-                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-                        runOptions: inline
-                        readyTimeout: "20000"
-                        failOnStdErr: false
-                        inline: |
-                          set -e
-
-                          TARGET_DIR="${{ parameters.targetFolder }}"
-                          chmod 600 $TARGET_DIR/${{ parameters.imageName }}.env
-
-                          echo "→ Chargement image Docker..."
-                          sudo docker load < $TARGET_DIR/${{ parameters.imageName }}.tar.gz
-
-                          echo "→ Nettoyage archive..."
-                          rm -f $TARGET_DIR/${{ parameters.imageName }}.tar.gz
-
-                          echo "→ docker compose up..."
-                          sudo docker compose --progress quiet -p ${{ parameters.imageName }} -f $TARGET_DIR/docker-compose.${{ lower(env) }}.yml up -d --remove-orphans
-
-                          echo "Application déployée avec succès sur ${{ env }} !"
-
-                    - template: ../../steps/ssh/prune-docker-template.yml
-                      parameters:
-                        sshEndpoint: ${{ parameters.sshEndpointPrefix }}${{ lower(env) }}
-
-                    - ${{ if ne(parameters.checkUrl, '') }}:
-                        - template: ../../steps/check-url-template.yml
-                          parameters:
-                            url: ${{ parameters.checkUrl }}
-
-                    - ${{ parameters.postDeploySteps }}
+          - template: ../../jobs/node/api-deploy-environment-template.yml
+            parameters:
+              environment: ${{ env }}
+              pool: ${{ parameters.pool }}
+              sshEndpointPrefix: ${{ parameters.sshEndpointPrefix }}
+              targetFolder: ${{ parameters.targetFolder }}
+              imageName: ${{ parameters.imageName }}
+              dockerfile: ${{ parameters.dockerfile }}
+              buildContext: ${{ parameters.buildContext }}
+              appVersion: ${{ parameters.appVersion }}
+              containerPort: ${{ parameters.containerPort }}
+              pathPrefix: ${{ parameters.pathPrefix }}
+              memLimit: ${{ parameters.memLimit }}
+              extraNetworks: ${{ parameters.extraNetworks }}
+              envVariables: ${{ parameters.envVariables }}
+              checkUrl: ${{ parameters.checkUrl }}
+              postCopySteps: ${{ parameters.postCopySteps }}
+              postDeploySteps: ${{ parameters.postDeploySteps }}
